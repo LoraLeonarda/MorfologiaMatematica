@@ -34,14 +34,14 @@ Alunos:
 
 2. **Momentos de Hu (`CalcularMomentosHu`):**
    - Para cada folha válida (`qtdePixels >= 300`), gera uma máscara binária isolada do tamanho da bounding box preenchendo apenas o contorno daquela folha (`drawContours` com `FILLED`), evitando interferência de folhas vizinhas próximas.
-   - Calcula os 7 Momentos de Hu (`cv::moments` + `cv::HuMoments`) e aplica transformação logarítmica preservando o sinal (`-copysign(1.0, h) * log10(abs(h))`).
+   - Calcula os 7 Momentos de Hu brutos (`cv::moments` + `cv::HuMoments`) e os transforma em escala logarítmica preservando o sinal.
 
 3. **Rotulagem Manual e Dataset (`ExecutarRotulagem`):**
    - Percorre as 35 imagens (`0` a `34`), destacando uma folha por vez na janela para rotulagem pelas teclas `1` a `6` (`0` ignora ruídos, `ESC`/`Q` sai).
    - Possui retomada automática: imagens já registradas em `dataset.csv` são puladas em execuções seguintes.
    - Formato do `dataset.csv`:
      ```text
-     img_idx,imagem,folha_id,bbox_x,bbox_y,bbox_w,bbox_h,hulog0,hulog1,hulog2,hulog3,hulog4,hulog5,hulog6,classe
+     imagem,h0,h1,h2,h3,h4,h5,h6,classe
      ```
 
 4. **Classificador KNN e Avaliação (`AvaliarKNN` e `ClassificarKNN`):**
@@ -111,14 +111,3 @@ bash compile_parte2.sh
 4. Repita a execução da rotulagem conforme necessário. O programa pula imagens cujos índices já existem em `dataset.csv`.
 5. Execute `./parte2 --avaliar` para comparar os valores de K e obter a matriz de confusão.
 6. Execute `./parte2 --classificar 0 3` para visualizar as classificações de uma imagem.
-
-## Formato do dataset
-
-Cada linha de `dataset.csv` representa uma folha rotulada:
-
-```text
-img_idx,imagem,folha_id,bbox_x,bbox_y,bbox_w,bbox_h,
-hulog0,hulog1,hulog2,hulog3,hulog4,hulog5,hulog6,classe
-```
-
-Os sete valores `hulog` são os Momentos de Hu transformados em escala logarítmica. O campo `classe` contém uma das seis espécies analisadas.

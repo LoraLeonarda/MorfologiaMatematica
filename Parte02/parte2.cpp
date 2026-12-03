@@ -91,7 +91,7 @@ class AnalisarImagem
 		// Passo 1: Seguir fronteira retornando pontos e bounding box da folha
 		FolhaDetectada SeguirFronteiras(Mat& ImagemBase);
 
-		// Passo 2: Calcular os 7 Momentos de Hu (brutos e em escala log)
+		// Passo 2: Calcular os 7 Momentos de Hu
 		void CalcularMomentosHu(FolhaDetectada& folha);
 };
 
@@ -411,12 +411,12 @@ void AnalisarImagem::CalcularMomentosHu(FolhaDetectada& folha)
 	Moments m = moments(mask, true);
 	HuMoments(m, folha.hu.data());
 
-	// Transformação logarítmica preservando o sinal (ideal para uso posterior no KNN)
+	// Escala logarítmica que preserva o sinal dos valores de Hu
 	for (int i = 0; i < 7; i++)
 	{
 		if (folha.hu[i] != 0.0)
 		{
-			folha.huLog[i] = -1.0 * copysign(1.0, folha.hu[i]) * log10(abs(folha.hu[i]));
+			folha.huLog[i] = -copysign(1.0, folha.hu[i]) * log10(abs(folha.hu[i]));
 		}
 		else
 		{
@@ -483,7 +483,21 @@ set<int> CarregarImagensRotuladas(const string& csvPath)
 		{
 			try
 			{
-				rotuladas.insert(stoi(campo));
+				if (campo.rfind("Imagens/", 0) == 0)
+				{
+					for (int i = 0; i < (int)ImagensPaths.size(); i++)
+					{
+						if (ImagensPaths[i] == campo)
+						{
+							rotuladas.insert(i);
+							break;
+						}
+					}
+				}
+				else
+				{
+					rotuladas.insert(stoi(campo));
+				}
 			}
 			catch (...) {}
 		}
@@ -513,7 +527,7 @@ void ExecutarVisualizacao(AnalisarImagem& Analisador, int imgindex)
 			 << " | BBox (x,y,w,h): (" << folha.bbox.x << ", " << folha.bbox.y
 			 << ", " << folha.bbox.width << ", " << folha.bbox.height << ")" << endl;
 
-		cout << "  Hu (log): " << fixed << setprecision(4);
+		cout << "  Momentos de Hu (log): " << fixed << setprecision(8);
 		for (int h = 0; h < 7; h++)
 		{
 			cout << folha.huLog[h] << (h < 6 ? ", " : "");
@@ -559,8 +573,7 @@ void ExecutarRotulagem(AnalisarImagem& Analisador, const string& csvPath)
 
 	if (!arquivoExiste)
 	{
-		csv << "img_idx,imagem,folha_id,bbox_x,bbox_y,bbox_w,bbox_h,"
-			<< "hulog0,hulog1,hulog2,hulog3,hulog4,hulog5,hulog6,classe\n";
+		csv << "imagem,h0,h1,h2,h3,h4,h5,h6,classe\n";
 		csv.flush();
 	}
 
@@ -670,13 +683,7 @@ void ExecutarRotulagem(AnalisarImagem& Analisador, const string& csvPath)
 			int fIdx = item.first;
 			const FolhaDetectada& folha = folhas[fIdx];
 
-			csv << imgIdx << ","
-				<< Filename << ","
-				<< (fIdx + 1) << ","
-				<< folha.bbox.x << ","
-				<< folha.bbox.y << ","
-				<< folha.bbox.width << ","
-				<< folha.bbox.height;
+			csv << Filename;
 
 			for (int h = 0; h < 7; h++)
 			{
@@ -701,8 +708,6 @@ struct Amostra
 {
 	int imgIdx = -1;
 	string imagem;
-	int folhaId = 0;
-	Rect bbox;
 	array<double, NUM_FEATURES> features = {};
 	string classe;
 };
@@ -788,18 +793,38 @@ vector<Amostra> CarregarDataset(const string& csvPath)
 			cols.push_back(campo);
 		}
 
-		if (cols.size() < 15) { continue; }
-
 		Amostra a;
-		a.imgIdx = stoi(cols[0]);
-		a.imagem = cols[1];
-		a.folhaId = stoi(cols[2]);
-		a.bbox = Rect(stoi(cols[3]), stoi(cols[4]), stoi(cols[5]), stoi(cols[6]));
-		for (int j = 0; j < NUM_FEATURES; j++)
+		if (cols.size() == 9)
 		{
-			a.features[j] = stod(cols[7 + j]);
+			a.imagem = cols[0];
+			for (int i = 0; i < (int)ImagensPaths.size(); i++)
+			{
+				if (ImagensPaths[i] == a.imagem)
+				{
+					a.imgIdx = i;
+					break;
+				}
+			}
+			for (int j = 0; j < NUM_FEATURES; j++)
+			{
+				a.features[j] = stod(cols[1 + j]);
+			}
+			a.classe = cols[8];
 		}
-		a.classe = cols[14];
+		else if (cols.size() >= 15)
+		{
+			a.imgIdx = stoi(cols[0]);
+			a.imagem = cols[1];
+			for (int j = 0; j < NUM_FEATURES; j++)
+			{
+				a.features[j] = stod(cols[7 + j]);
+			}
+			a.classe = cols[14];
+		}
+		else
+		{
+			continue;
+		}
 		dataset.push_back(a);
 	}
 
