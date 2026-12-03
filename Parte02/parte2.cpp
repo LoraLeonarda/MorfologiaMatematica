@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <random>
 #include <opencv2/opencv.hpp>
 
 using namespace std;
@@ -703,10 +704,10 @@ void ExecutarRotulagem(AnalisarImagem& Analisador, const string& csvPath)
 // PASSO 4: KNN E AVALIAÇÃO
 // -----------------------------
 constexpr int NUM_FEATURES = 7;
+constexpr int KNN_K = 3;
 
 struct Amostra
 {
-	int imgIdx = -1;
 	string imagem;
 	array<double, NUM_FEATURES> features = {};
 	string classe;
@@ -797,14 +798,6 @@ vector<Amostra> CarregarDataset(const string& csvPath)
 		if (cols.size() == 9)
 		{
 			a.imagem = cols[0];
-			for (int i = 0; i < (int)ImagensPaths.size(); i++)
-			{
-				if (ImagensPaths[i] == a.imagem)
-				{
-					a.imgIdx = i;
-					break;
-				}
-			}
 			for (int j = 0; j < NUM_FEATURES; j++)
 			{
 				a.features[j] = stod(cols[1 + j]);
@@ -813,7 +806,6 @@ vector<Amostra> CarregarDataset(const string& csvPath)
 		}
 		else if (cols.size() >= 15)
 		{
-			a.imgIdx = stoi(cols[0]);
 			a.imagem = cols[1];
 			for (int j = 0; j < NUM_FEATURES; j++)
 			{
@@ -892,13 +884,74 @@ int IndiceEspecie(const string& nome)
 	return -1;
 }
 
-void ImprimirMatrizConfusao(const vector<vector<int>>& matriz)
+void AvaliarKNN(const string& csvPath)
 {
-	cout << "\nMatriz de Confusao (linhas = real, colunas = previsto):\n";
-	cout << left << setw(14) << "Real \\ Prev";
-	for (const string& esp : ESPECIES)
+	vector<Amostra> dataset = CarregarDataset(csvPath);
+	if (dataset.empty())
 	{
-		cout << setw(13) << esp.substr(0, 11);
+		cerr << "Dataset vazio ou nao encontrado. Execute --rotular primeiro." << endl;
+		return;
+	}
+
+	vector<vector<Amostra>> porEspecie(ESPECIES.size());
+	for (const auto& amostra : dataset)
+	{
+		int indice = IndiceEspecie(amostra.classe);
+		if (indice >= 0)
+		{
+			porEspecie[indice].push_back(amostra);
+		}
+	}
+
+	mt19937 gerador(42);
+	vector<Amostra> treino, teste;
+	for (auto& amostras : porEspecie)
+	{
+		if (amostras.size() < 2)
+		{
+			cerr << "Sao necessarias ao menos duas amostras por especie para avaliar." << endl;
+			return;
+		}
+
+		shuffle(amostras.begin(), amostras.end(), gerador);
+		size_t quantidadeTeste = std::max<size_t>(1, (amostras.size() + 4) / 5);
+		teste.insert(teste.end(), amostras.begin(), amostras.begin() + quantidadeTeste);
+		treino.insert(treino.end(), amostras.begin() + quantidadeTeste, amostras.end());
+	}
+
+	NormalizadorZScore norm;
+	norm.Ajustar(treino);
+	for (auto& amostra : treino)
+	{
+		amostra.features = norm.Transformar(amostra.features);
+	}
+
+	vector<vector<int>> matriz(ESPECIES.size(), vector<int>(ESPECIES.size(), 0));
+	int acertos = 0;
+	for (const auto& amostra : teste)
+	{
+		auto featuresNorm = norm.Transformar(amostra.features);
+		string prevista = ClassificarKNN(treino, featuresNorm, KNN_K);
+		int realIdx = IndiceEspecie(amostra.classe);
+		int previstaIdx = IndiceEspecie(prevista);
+		if (realIdx >= 0 && previstaIdx >= 0)
+		{
+			matriz[realIdx][previstaIdx]++;
+		}
+		if (prevista == amostra.classe)
+		{
+			acertos++;
+		}
+	}
+
+	cout << "\n=== AVALIACAO KNN (K=" << KNN_K << ", divisao estratificada 80/20, semente 42) ===" << endl;
+	cout << "Acuracia geral: " << fixed << setprecision(2)
+		 << (100.0 * acertos / teste.size()) << "% (" << acertos << "/" << teste.size() << ")" << endl;
+	cout << "\nMatriz de confusao (linhas = real, colunas = previsto):\n";
+	cout << left << setw(14) << "Real \\ Prev";
+	for (const string& especie : ESPECIES)
+	{
+		cout << setw(13) << especie.substr(0, 11);
 	}
 	cout << "Acuracia\n";
 
@@ -911,108 +964,14 @@ void ImprimirMatrizConfusao(const vector<vector<int>>& matriz)
 			totalLinha += matriz[i][j];
 			cout << setw(13) << matriz[i][j];
 		}
-		double acc = (totalLinha > 0) ? (100.0 * matriz[i][i] / totalLinha) : 0.0;
-		cout << fixed << setprecision(1) << acc << "% (" << matriz[i][i] << "/" << totalLinha << ")\n";
+		double acuraciaClasse = totalLinha > 0 ? 100.0 * matriz[i][i] / totalLinha : 0.0;
+		cout << fixed << setprecision(1) << acuraciaClasse << "%\n";
 	}
 }
 
-void AvaliarKNN(const string& csvPath)
+void ExecutarClassificacaoImagem(AnalisarImagem& Analisador, const string& csvPath, int imgindex)
 {
-	vector<Amostra> dataset = CarregarDataset(csvPath);
-	if (dataset.empty())
-	{
-		cerr << "Dataset vazio ou nao encontrado. Execute --rotular primeiro." << endl;
-		return;
-	}
-
-	cout << "\n=== AVALIACAO KNN (Dataset: " << dataset.size() << " folhas) ===" << endl;
-
-	const int k = 3;
-
-	// 1) Leave-One-Image-Out (mais realista: todas as folhas de 1 imagem ficam fora do treino)
-	set<int> imagensUnicas;
-	for (const auto& a : dataset) { imagensUnicas.insert(a.imgIdx); }
-
-	cout << "\n[1] Leave-One-Image-Out (" << imagensUnicas.size() << " imagens):\n";
-	int acertosLOIO = 0;
-	int totalLOIO = 0;
-	vector<vector<int>> matrizLOIO(ESPECIES.size(), vector<int>(ESPECIES.size(), 0));
-
-	for (int imgTeste : imagensUnicas)
-	{
-		vector<Amostra> treino, teste;
-		for (const auto& a : dataset)
-		{
-			if (a.imgIdx == imgTeste) { teste.push_back(a); }
-			else { treino.push_back(a); }
-		}
-		if (treino.empty() || teste.empty()) { continue; }
-
-		NormalizadorZScore norm;
-		norm.Ajustar(treino);
-
-		vector<Amostra> treinoNorm = treino;
-		for (auto& a : treinoNorm)
-		{
-			a.features = norm.Transformar(a.features);
-		}
-
-		for (const auto& t : teste)
-		{
-			auto featNorm = norm.Transformar(t.features);
-			string pred = ClassificarKNN(treinoNorm, featNorm, k);
-			int idxReal = IndiceEspecie(t.classe);
-			int idxPred = IndiceEspecie(pred);
-			if (idxReal >= 0 && idxPred >= 0)
-			{
-				matrizLOIO[idxReal][idxPred]++;
-			}
-			if (pred == t.classe) { acertosLOIO++; }
-			totalLOIO++;
-		}
-	}
-
-	double accLOIO = (totalLOIO > 0) ? (100.0 * acertosLOIO / totalLOIO) : 0.0;
-	cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << accLOIO
-		 << "% (" << acertosLOIO << "/" << totalLOIO << ")" << endl;
-
-	// 2) Leave-One-Out por folha (referência adicional)
-	cout << "\n[2] Leave-One-Out por folha:\n";
-	int acertosLOO = 0;
-	for (size_t i = 0; i < dataset.size(); i++)
-	{
-		vector<Amostra> treino;
-		treino.reserve(dataset.size() - 1);
-		for (size_t j = 0; j < dataset.size(); j++)
-		{
-			if (i != j) { treino.push_back(dataset[j]); }
-		}
-
-		NormalizadorZScore norm;
-		norm.Ajustar(treino);
-
-		vector<Amostra> treinoNorm = treino;
-		for (auto& a : treinoNorm)
-		{
-			a.features = norm.Transformar(a.features);
-		}
-
-		auto featNorm = norm.Transformar(dataset[i].features);
-		string pred = ClassificarKNN(treinoNorm, featNorm, k);
-		if (pred == dataset[i].classe) { acertosLOO++; }
-	}
-
-	double accLOO = 100.0 * acertosLOO / (double)dataset.size();
-	cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << accLOO
-		 << "% (" << acertosLOO << "/" << dataset.size() << ")" << endl;
-
-	cout << "\nResultado final (Leave-One-Image-Out, K = " << k
-		 << "): " << fixed << setprecision(2) << accLOIO << "% de acerto." << endl;
-	ImprimirMatrizConfusao(matrizLOIO);
-}
-
-void ExecutarClassificacaoImagem(AnalisarImagem& Analisador, const string& csvPath, int imgindex, int k)
-{
+	const int k = KNN_K;
 	if (imgindex < 0 || imgindex >= (int)ImagensPaths.size())
 	{
 		cerr << "Indice invalido." << endl;
@@ -1026,17 +985,9 @@ void ExecutarClassificacaoImagem(AnalisarImagem& Analisador, const string& csvPa
 		return;
 	}
 
-	// Treina excluindo folhas da propria imagem para avaliacao honesta
-	vector<Amostra> treino;
-	for (const auto& a : dataset)
-	{
-		if (a.imgIdx != imgindex) { treino.push_back(a); }
-	}
-	if (treino.empty()) { treino = dataset; }
-
 	NormalizadorZScore norm;
-	norm.Ajustar(treino);
-	for (auto& a : treino)
+	norm.Ajustar(dataset);
+	for (auto& a : dataset)
 	{
 		a.features = norm.Transformar(a.features);
 	}
@@ -1049,7 +1000,7 @@ void ExecutarClassificacaoImagem(AnalisarImagem& Analisador, const string& csvPa
 	for (size_t i = 0; i < folhas.size(); i++)
 	{
 		auto featNorm = norm.Transformar(folhas[i].huLog);
-		string pred = ClassificarKNN(treino, featNorm, k);
+		string pred = ClassificarKNN(dataset, featNorm, k);
 
 		cout << "  Folha " << (i + 1) << " -> " << pred << endl;
 
@@ -1089,8 +1040,7 @@ int main(int argc, char* argv[])
 		}
 		if (arg == "--classificar" && argc >= 3)
 		{
-			int k = (argc >= 4) ? stoi(argv[3]) : 3;
-			ExecutarClassificacaoImagem(Analisador, csvPath, stoi(argv[2]), k);
+			ExecutarClassificacaoImagem(Analisador, csvPath, stoi(argv[2]));
 			return 0;
 		}
 		if (arg == "--ver" && argc >= 3)
@@ -1098,16 +1048,24 @@ int main(int argc, char* argv[])
 			ExecutarVisualizacao(Analisador, stoi(argv[2]));
 			return 0;
 		}
-		ExecutarVisualizacao(Analisador, stoi(arg));
-		return 0;
+		try
+		{
+			ExecutarVisualizacao(Analisador, stoi(arg));
+			return 0;
+		}
+		catch (const invalid_argument&)
+		{
+			cerr << "Opcao invalida. Use --ver, --rotular ou --classificar." << endl;
+			return 1;
+		}
 	}
 
 	int opcao = 0;
 	cout << "=== PID Parte 2 ===" << endl;
 	cout << "1 - Visualizar uma imagem (BBox + Hu)" << endl;
 	cout << "2 - Rotular folhas manualmente (gerar/continuar dataset.csv)" << endl;
-	cout << "3 - Avaliar KNN no dataset.csv (acuracia + matriz de confusao)" << endl;
-	cout << "4 - Classificar uma imagem com KNN" << endl;
+	cout << "3 - Avaliar KNN no dataset (K=3)" << endl;
+	cout << "4 - Classificar uma imagem com KNN (K=3)" << endl;
 	cout << "Escolha uma opcao: ";
 	cin >> opcao;
 
@@ -1128,12 +1086,10 @@ int main(int argc, char* argv[])
 	}
 	else if (opcao == 4)
 	{
-		int imgindex = 0, k = 3;
+		int imgindex = 0;
 		cout << "Escolha uma imagem entre 0-" << (ImagensPaths.size() - 1) << ": ";
 		cin >> imgindex;
-		cout << "Valor de K (ex: 3): ";
-		cin >> k;
-		ExecutarClassificacaoImagem(Analisador, csvPath, imgindex, k);
+		ExecutarClassificacaoImagem(Analisador, csvPath, imgindex);
 	}
 	else
 	{

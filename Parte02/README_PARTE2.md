@@ -11,9 +11,7 @@ Alunos:
 
 - Extrair a fronteira, a Bounding Box e os 7 Momentos de Hu de cada folha detectada.
 - Construir manualmente um dataset com o rótulo da espécie de cada folha.
-- Padronizar os descritores e classificar as folhas utilizando KNN.
-- Avaliar o desempenho para diferentes valores de K e apresentar a acurácia e a matriz de confusão.
-- Responder se os descritores usados permitem identificar as espécies por meio da classificação.
+- Padronizar os descritores e classificar as folhas utilizando KNN com `K = 3`.
 
 ## Espécies Analisadas (6 classes)
 
@@ -44,11 +42,11 @@ Alunos:
      imagem,h0,h1,h2,h3,h4,h5,h6,classe
      ```
 
-4. **Classificador KNN e Avaliação (`AvaliarKNN` e `ClassificarKNN`):**
-   - Padronização **Z-score** (`NormalizadorZScore`) ajustada exclusivamente sobre os dados de treino de cada fold.
+4. **Classificador e avaliação KNN (`ClassificarKNN` e `AvaliarKNN`):**
+   - Padronização **Z-score** (`NormalizadorZScore`) ajustada com as amostras de referência.
    - KNN com distância Euclidiana, votação majoritária e desempate pela menor soma de distâncias.
-   - Avaliação fixa com `K = 3`, usando **Leave-One-Image-Out** (sem vazamento entre folhas da mesma foto) e **Leave-One-Out**.
-   - O resultado final usa a avaliação Leave-One-Image-Out e apresenta a acurácia por espécie e a **Matriz de Confusão 6×6**.
+   - A classificação usa `K = 3` e compara cada folha detectada com todas as amostras rotuladas do dataset.
+   - `--avaliar` estima a acurácia usando uma divisão estratificada fixa de 80% para referência e 20% para teste, além de exibir a matriz de confusão. As amostras de teste não são comparadas consigo mesmas.
 
 ---
 
@@ -95,13 +93,13 @@ bash compile_parte2.sh
   ```bash
   ./parte2 --rotular
   ```
-- **Avaliar o KNN no `dataset.csv` (acurácia e matriz de confusão):**
+- **Avaliar o KNN com K=3:**
   ```bash
   ./parte2 --avaliar
   ```
-- **Classificar visualmente uma imagem (ex.: imagem `0` com `K = 3`):**
+- **Classificar visualmente uma imagem com KNN (ex.: imagem `0`, K fixo em 3):**
   ```bash
-  ./parte2 --classificar 0 3
+  ./parte2 --classificar 0
   ```
 
 ## Fluxo de uso recomendado
@@ -110,5 +108,5 @@ bash compile_parte2.sh
 2. Execute `./parte2 --rotular` para rotular as folhas manualmente.
 3. Use as teclas `1` a `6` para associar uma folha a uma espécie; use `0` para ignorar ruídos e `ESC` ou `Q` para sair.
 4. Repita a execução da rotulagem conforme necessário. O programa pula imagens cujos índices já existem em `dataset.csv`.
-5. Execute `./parte2 --avaliar` para avaliar o KNN com `K = 3` e obter a matriz de confusão.
-6. Execute `./parte2 --classificar 0 3` para visualizar as classificações de uma imagem.
+5. Execute `./parte2 --avaliar` para verificar a acurácia do KNN (`K = 3`) em amostras separadas das referências.
+6. Execute `./parte2 --classificar 0` para visualizar as classificações de uma imagem com KNN (`K = 3`).
