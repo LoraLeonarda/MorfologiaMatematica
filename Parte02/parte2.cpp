@@ -927,104 +927,88 @@ void AvaliarKNN(const string& csvPath)
 
 	cout << "\n=== AVALIACAO KNN (Dataset: " << dataset.size() << " folhas) ===" << endl;
 
-	// Lista os K a testar
-	vector<int> valoresK = {1, 3, 5, 7, 9};
-	int melhorK = 1;
-	double melhorAccLOIO = -1.0;
-	vector<vector<int>> melhorMatriz;
+	const int k = 3;
 
 	// 1) Leave-One-Image-Out (mais realista: todas as folhas de 1 imagem ficam fora do treino)
 	set<int> imagensUnicas;
 	for (const auto& a : dataset) { imagensUnicas.insert(a.imgIdx); }
 
 	cout << "\n[1] Leave-One-Image-Out (" << imagensUnicas.size() << " imagens):\n";
-	for (int k : valoresK)
+	int acertosLOIO = 0;
+	int totalLOIO = 0;
+	vector<vector<int>> matrizLOIO(ESPECIES.size(), vector<int>(ESPECIES.size(), 0));
+
+	for (int imgTeste : imagensUnicas)
 	{
-		int acertos = 0;
-		int total = 0;
-		vector<vector<int>> matriz(ESPECIES.size(), vector<int>(ESPECIES.size(), 0));
-
-		for (int imgTeste : imagensUnicas)
+		vector<Amostra> treino, teste;
+		for (const auto& a : dataset)
 		{
-			vector<Amostra> treino, teste;
-			for (const auto& a : dataset)
-			{
-				if (a.imgIdx == imgTeste) { teste.push_back(a); }
-				else { treino.push_back(a); }
-			}
-			if (treino.empty() || teste.empty()) { continue; }
+			if (a.imgIdx == imgTeste) { teste.push_back(a); }
+			else { treino.push_back(a); }
+		}
+		if (treino.empty() || teste.empty()) { continue; }
 
-			NormalizadorZScore norm;
-			norm.Ajustar(treino);
+		NormalizadorZScore norm;
+		norm.Ajustar(treino);
 
-			vector<Amostra> treinoNorm = treino;
-			for (auto& a : treinoNorm)
-			{
-				a.features = norm.Transformar(a.features);
-			}
-
-			for (const auto& t : teste)
-			{
-				auto featNorm = norm.Transformar(t.features);
-				string pred = ClassificarKNN(treinoNorm, featNorm, k);
-				int idxReal = IndiceEspecie(t.classe);
-				int idxPred = IndiceEspecie(pred);
-				if (idxReal >= 0 && idxPred >= 0)
-				{
-					matriz[idxReal][idxPred]++;
-				}
-				if (pred == t.classe) { acertos++; }
-				total++;
-			}
+		vector<Amostra> treinoNorm = treino;
+		for (auto& a : treinoNorm)
+		{
+			a.features = norm.Transformar(a.features);
 		}
 
-		double acc = (total > 0) ? (100.0 * acertos / total) : 0.0;
-		cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << acc
-			 << "% (" << acertos << "/" << total << ")" << endl;
-
-		if (acc > melhorAccLOIO)
+		for (const auto& t : teste)
 		{
-			melhorAccLOIO = acc;
-			melhorK = k;
-			melhorMatriz = matriz;
+			auto featNorm = norm.Transformar(t.features);
+			string pred = ClassificarKNN(treinoNorm, featNorm, k);
+			int idxReal = IndiceEspecie(t.classe);
+			int idxPred = IndiceEspecie(pred);
+			if (idxReal >= 0 && idxPred >= 0)
+			{
+				matrizLOIO[idxReal][idxPred]++;
+			}
+			if (pred == t.classe) { acertosLOIO++; }
+			totalLOIO++;
 		}
 	}
+
+	double accLOIO = (totalLOIO > 0) ? (100.0 * acertosLOIO / totalLOIO) : 0.0;
+	cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << accLOIO
+		 << "% (" << acertosLOIO << "/" << totalLOIO << ")" << endl;
 
 	// 2) Leave-One-Out por folha (referência adicional)
 	cout << "\n[2] Leave-One-Out por folha:\n";
-	for (int k : valoresK)
+	int acertosLOO = 0;
+	for (size_t i = 0; i < dataset.size(); i++)
 	{
-		int acertos = 0;
-		for (size_t i = 0; i < dataset.size(); i++)
+		vector<Amostra> treino;
+		treino.reserve(dataset.size() - 1);
+		for (size_t j = 0; j < dataset.size(); j++)
 		{
-			vector<Amostra> treino;
-			treino.reserve(dataset.size() - 1);
-			for (size_t j = 0; j < dataset.size(); j++)
-			{
-				if (i != j) { treino.push_back(dataset[j]); }
-			}
-
-			NormalizadorZScore norm;
-			norm.Ajustar(treino);
-
-			vector<Amostra> treinoNorm = treino;
-			for (auto& a : treinoNorm)
-			{
-				a.features = norm.Transformar(a.features);
-			}
-
-			auto featNorm = norm.Transformar(dataset[i].features);
-			string pred = ClassificarKNN(treinoNorm, featNorm, k);
-			if (pred == dataset[i].classe) { acertos++; }
+			if (i != j) { treino.push_back(dataset[j]); }
 		}
-		double acc = 100.0 * acertos / (double)dataset.size();
-		cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << acc
-			 << "% (" << acertos << "/" << dataset.size() << ")" << endl;
+
+		NormalizadorZScore norm;
+		norm.Ajustar(treino);
+
+		vector<Amostra> treinoNorm = treino;
+		for (auto& a : treinoNorm)
+		{
+			a.features = norm.Transformar(a.features);
+		}
+
+		auto featNorm = norm.Transformar(dataset[i].features);
+		string pred = ClassificarKNN(treinoNorm, featNorm, k);
+		if (pred == dataset[i].classe) { acertosLOO++; }
 	}
 
-	cout << "\nMelhor resultado (Leave-One-Image-Out): K = " << melhorK
-		 << " com " << fixed << setprecision(2) << melhorAccLOIO << "% de acerto." << endl;
-	ImprimirMatrizConfusao(melhorMatriz);
+	double accLOO = 100.0 * acertosLOO / (double)dataset.size();
+	cout << "  K = " << k << " -> Acuracia: " << fixed << setprecision(2) << accLOO
+		 << "% (" << acertosLOO << "/" << dataset.size() << ")" << endl;
+
+	cout << "\nResultado final (Leave-One-Image-Out, K = " << k
+		 << "): " << fixed << setprecision(2) << accLOIO << "% de acerto." << endl;
+	ImprimirMatrizConfusao(matrizLOIO);
 }
 
 void ExecutarClassificacaoImagem(AnalisarImagem& Analisador, const string& csvPath, int imgindex, int k)
