@@ -301,25 +301,11 @@ vector<FolhaDetectada> ExtrairFolhasDaImagem(AnalisarImagem& Analisador, const s
 	return folhas;
 }
 
-// ==================== KNN SIMPLIFICADO ====================
-string ClassificarKNN(Mat img) {
+// ==================== KNN OTIMIZADO (SEM REPROCESSAR IMAGEM) ====================
+string ClassificarKNN(const FolhaDetectada& folha) {
 	const int K = 3;
-	AnalisarImagem Analisador;
 	
-	// 1. Extrair features da imagem
-	Mat imgColor = img.clone();
-	Mat imgProc = Analisador.AbrirPreProcessar("temp.jpg");  // não usado, mas mantém compatibilidade
-	imgProc = Analisador.DenoiseMorfologiaMatematica(imgProc, 5);
-	Mat imgexp = Analisador.ErosaoMorfologiaMatematicaAdjacente(imgProc);
-	Mat diff = Analisador.DiferencaImagens(imgProc, imgexp);
-	
-	FolhaDetectada folha = Analisador.SeguirFronteiras(diff);
-	if (folha.qtdePixels == 0) return "Desconhecida";
-	
-	Analisador.CalcularMomentosHu(folha);
-	CalcularCircularidade(folha);
-	
-	// 2. Carregar dataset do CSV
+	// 1. Carregar dataset do CSV
 	ifstream csv("dataset.csv");
 	if (!csv.is_open()) {
 		cerr << "Erro ao abrir dataset.csv" << endl;
@@ -340,14 +326,14 @@ string ClassificarKNN(Mat img) {
 		vector<double> features(8);
 		string classe;
 		
-		// Ler 7 momentos de Hu + circularidade
+		// Ler 7 momentos de Hu + circularidade do CSV
 		for (int i = 0; i < 8; i++) {
 			getline(ss, campo, ',');
 			features[i] = stod(campo);
 		}
 		getline(ss, classe);
 		
-		// Calcular distância euclidiana
+		// Calcular distância euclidiana usando as features JÁ CALCULADAS da folha
 		double dist = 0.0;
 		for (int i = 0; i < 7; i++) {
 			double d = features[i] - folha.huLog[i];
@@ -363,16 +349,16 @@ string ClassificarKNN(Mat img) {
 	
 	if (distancias.empty()) return "Desconhecida";
 	
-	// 3. Ordenar e pegar K vizinhos mais próximos
+	// 2. Ordenar e pegar K vizinhos mais próximos
 	sort(distancias.begin(), distancias.end());
 	int kEfetivo = min(K, (int)distancias.size());
 	
-	// 4. Votação majoritária
+	// 3. Votação majoritária
 	map<string, int> votos;
 	for (int i = 0; i < kEfetivo; i++)
 		votos[distancias[i].second]++;
 	
-	// 5. Retornar classe com mais votos
+	// 4. Retornar classe com mais votos
 	string melhorClasse;
 	int maxVotos = -1;
 	for (const auto& par : votos) {
@@ -386,46 +372,44 @@ string ClassificarKNN(Mat img) {
 }
 
 // ==================== MAIN PARA CLASSIFICAÇÃO ====================
-int main() {
-	int imgIdx;
-	cout << "=== CLASSIFICAÇÃO KNN ===" << endl;
-	cout << "Digite o índice da imagem (0-" << (ImagensPaths.size() - 1) << "): ";
-	cin >> imgIdx;
+int main(int argc, char** argv) {
+	if (argc < 2) {
+		cerr << "Uso: " << argv[0] << " <caminho_da_imagem>" << endl;
+		cerr << "Exemplo: " << argv[0] << " Imagens/IMG_20230504_090659.bmp" << endl;
+		return 1;
+	}
+
+	string Filename = argv[1];
+	AnalisarImagem Analisador;
+	Mat imgoriginal;
 	
-	if (imgIdx < 0 || imgIdx >= (int)ImagensPaths.size()) {
-		cerr << "Índice inválido." << endl;
+	// Extrai as folhas (ISSO JÁ CALCULA HU E CIRCULARIDADE INTERNA)
+	vector<FolhaDetectada> folhas = ExtrairFolhasDaImagem(Analisador, Filename, imgoriginal);
+	
+	if (folhas.empty()) {
+		cerr << "Nenhuma folha encontrada ou erro ao processar a imagem: " << Filename << endl;
 		return 1;
 	}
 	
-	AnalisarImagem Analisador;
-	string Filename = ImagensPaths[imgIdx];
-	Mat imgoriginal;
-	vector<FolhaDetectada> folhas = ExtrairFolhasDaImagem(Analisador, Filename, imgoriginal);
-	
-	cout << "\nFolhas encontradas: " << folhas.size() << endl;
+	cout << "\nImagem: " << Filename << endl;
+	cout << "Folhas encontradas: " << folhas.size() << endl;
 	
 	for (size_t i = 0; i < folhas.size(); i++) {
-		// Classificar cada folha individualmente
-		Mat imgCropped = imgoriginal.clone();
-		Mat mask = Mat::zeros(imgoriginal.size(), CV_8UC1);
-		vector<vector<Point>> contornos = {folhas[i].borda};
-		drawContours(mask, contornos, 0, Scalar(255), FILLED);
-		
-		// Criar imagem recortada
-		Mat folhaIsolada;
-		imgoriginal.copyTo(folhaIsolada, mask);
-		
-		string classe = ClassificarKNN(folhaIsolada);
+		// Classifica passando APENAS o objeto FolhaDetectada (sem reprocessar imagem!)
+		string classe = ClassificarKNN(folhas[i]);
 		
 		cout << "Folha " << (i + 1) << " -> " << classe << endl;
 		
-		// Desenhar resultado
-		for (const Point& p : folhas[i].borda)
-			imgoriginal.at<Vec3b>(p.y, p.x) = Vec3b(0, 0, 255);
-		rectangle(imgoriginal, folhas[i].bbox, Scalar(0, 255, 0), 2);
+		// Desenhar resultado na imagem original
+		for (const Point& p : folhas[i].borda) {
+			if (p.y >= 0 && p.y < imgoriginal.rows && p.x >= 0 && p.x < imgoriginal.cols) {
+				imgoriginal.at<Vec3b>(p.y, p.x) = Vec3b(0, 0, 255); // Borda vermelha
+			}
+		}
+		rectangle(imgoriginal, folhas[i].bbox, Scalar(0, 255, 0), 2); // Caixa verde
 		putText(imgoriginal, classe,
 				Point(folhas[i].bbox.x, max(25, folhas[i].bbox.y - 8)),
-				FONT_HERSHEY_SIMPLEX, 0.8, Scalar(0, 255, 0), 2);
+				FONT_HERSHEY_SIMPLEX, 0.8, Scalar(0, 255, 0), 2); // Texto verde
 	}
 	
 	namedWindow("Classificação", WINDOW_NORMAL);
