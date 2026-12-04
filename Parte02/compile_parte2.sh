@@ -18,11 +18,10 @@ fi
 g++ -Wall parte2.cpp -O2 -o parte2 $(pkg-config --cflags --libs opencv4)
 g++ -Wall CriarDataset.cpp -O2 -o CriarDataset $(pkg-config --cflags --libs opencv4)
 g++ -Wall Classificar.cpp -O2 -o Classificar $(pkg-config --cflags --libs opencv4)
+g++ -Wall AvaliarPrecisaoKNN.cpp -O2 -o AvaliarPrecisaoKNN $(pkg-config --cflags --libs opencv4)
 
 echo "Compilado com sucesso!"
 echo "Execute com:"
-echo "  ./parte2                         (menu interativo)"
-echo "  ./parte2 --ver 0                 (visualizar BBox + Momentos de Hu)"
-echo "  ./parte2 --rotular               (rotulagem manual -> dataset.csv)"
-echo "  ./parte2 --avaliar               (avaliar KNN com K=3)"
-echo "  ./parte2 --classificar 0         (classificar imagem 0 com K=3)"
+echo "  ./Classificar <path>             Classifica todas as folhas da imagem"
+echo "  ./AvaliarPrecisaoKNN            Extratifica 80/20 e calcula precisão"
+
