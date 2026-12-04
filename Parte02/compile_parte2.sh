@@ -16,6 +16,8 @@ if ! pkg-config --exists opencv4; then
 fi
 
 g++ -Wall parte2.cpp -O2 -o parte2 $(pkg-config --cflags --libs opencv4)
+g++ -Wall CriarDataset.cpp -O2 -o CriarDataset $(pkg-config --cflags --libs opencv4)
+g++ -Wall Classificar.cpp -O2 -o Classificar $(pkg-config --cflags --libs opencv4)
 
 echo "Compilado com sucesso!"
 echo "Execute com:"
